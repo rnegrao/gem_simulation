@@ -5,6 +5,8 @@
 #include <TApplication.h>
 #include <TCanvas.h>
 #include <TH1F.h>
+#include <TNtuple.h>
+#include <TFile.h>
 #include <TGeoManager.h>
 #include <TGeoMaterial.h>
 #include <TGeoMedium.h>
@@ -52,18 +54,6 @@ int main(int argc, char * argv[]) {
   const double outdia = 70.e-4;
   const double middia = 50.e-4;
 
-  const bool plotField = false;
-  if (plotField) {
-    ViewField* fieldView = new ViewField();
-    fieldView->SetComponent(fm);
-    fieldView->SetPlane(0., -1., 0., 0., 0., 0.);
-    fieldView->SetArea(-pitch / 2., -0.02, pitch / 2., 0.02);
-    fieldView->SetVoltageRange(-160., 160.);
-    TCanvas* cF = new TCanvas();
-    fieldView->SetCanvas(cF);
-    fieldView->PlotContour();
-  }
-
   // Setup the gas.
   MediumMagboltz* gas = new MediumMagboltz();
   gas->SetComposition("ar", 70., "co2", 30.);
@@ -77,7 +67,7 @@ int main(int argc, char * argv[]) {
   const double lambdaPenning = 0.;
   gas->EnablePenningTransfer(rPenning, lambdaPenning, "ar");
   // Load the ion mobilities.
-  gas->LoadIonMobility("IonMobility_Ar+_Ar.txt");
+  gas->LoadIonMobility("/home/rnegrao/softwares/garfield+/Data/IonMobility_Ar+_Ar.txt");
   
   // Associate the gas with the corresponding field map material. 
   const int nMaterials = fm->GetNumberOfMaterials();
@@ -100,18 +90,19 @@ int main(int argc, char * argv[]) {
   drift->SetSensor(sensor);
   drift->SetDistanceSteps(2.e-4);
 
-  const bool plotDrift = true;
+  bool plotDrift = true;
   ViewDrift* driftView = new ViewDrift();
   if (plotDrift) {
-    driftView->SetArea(-2 * pitch, -2 * pitch, -0.02,
-                        2 * pitch,  2 * pitch,  0.02);
+    driftView->SetArea(-1 * pitch, -1 * pitch, -0.02,
+                        1 * pitch,  1 * pitch,  0.02);
     // Plot every 10 collisions (in microscopic tracking).
     aval->SetCollisionSteps(10); 
-    aval->EnablePlotting(driftView);
-    drift->EnablePlotting(driftView);
+    aval->EnablePlotting(driftView); 
+    //drift->EnablePlotting(driftView);
   }
 
   // Histograms
+  TFile *dataoutput = new TFile("output.root","RECREATE");
   int nBinsGain = 100;
   double gmin =   0.;
   double gmax = 100.;
@@ -126,6 +117,8 @@ int main(int argc, char * argv[]) {
   TH1F* hChrgI = new TH1F("hChrgI", "Ions on plastic", 
                           nBinsChrg, -0.5e4 * kapton, 0.5e4 * kapton);
 
+  TNtuple *data = new TNtuple("data","data","event:track:time:x:y:z"); 
+  
   double sumIonsTotal = 0.;
   double sumIonsDrift = 0.;
   double sumIonsPlastic = 0.;
@@ -137,19 +130,31 @@ int main(int argc, char * argv[]) {
   double sumElectronsTransfer = 0.;
   double sumElectronsOther = 0.;
 
-  const int nEvents = 10;
+  const int nEvents =500;
   for (int i = nEvents; i--;) { 
     if (debug || i % 10 == 0) std::cout << i << "/" << nEvents << "\n";
     // Randomize the initial position.
     const double smear = pitch / 2.; 
-    double x0 = -smear + RndmUniform() * smear;
-    double y0 = -smear + RndmUniform() * smear;
-    double z0 = 0.025; 
+    double x0 = 0.;
+    double y0 = 0.;
+    double z0 = 0.02; 
     double t0 = 0.;
     double e0 = 0.1;
     aval->AvalancheElectron(x0, y0, z0, t0, e0, 0., 0., 0.);
+    
     int ne = 0, ni = 0;
     aval->GetAvalancheSize(ne, ni);
+    for(int j=0;j<ne;j++){
+		int nt = aval->GetNumberOfElectronDriftLinePoints(j);
+		for(int k=0;k<nt;k++){
+			double x,y,z,t;
+			aval->GetElectronDriftLinePoint(x,y,z,t,k,j);
+			//event:track:time:x:y:z
+			data->Fill(i,j,t,x,y,z);
+			//std::cout<<i<<"\t"<<j<<"\t"<<x<<"\t"<<y<<"\t"<<z<<"\n";
+		}	
+	}
+    
     hElectrons->Fill(ne);
     hIons->Fill(ni); 
     const int np = aval->GetNumberOfElectronEndpoints();
@@ -188,6 +193,9 @@ int main(int argc, char * argv[]) {
     }
   }
 
+  dataoutput->cd();
+  data->Write();
+  
   double fFeedback = 0.;
   if (sumIonsTotal > 0.) fFeedback = sumIonsDrift / sumIonsTotal;
   std::cout << "Fraction of ions drifting back: " << fFeedback << "\n"; 
@@ -215,7 +223,7 @@ int main(int argc, char * argv[]) {
   std::cout << "    other:       " << fOther * 100. << "%\n";
 
   TCanvas* cD = new TCanvas();
-  const bool plotGeo = true;
+  const bool plotGeo = false;
   if (plotGeo && plotDrift) {
     // Build the geometry in Root.
     TGeoManager* geoman = new TGeoManager("world", "geometry");
@@ -277,6 +285,23 @@ int main(int argc, char * argv[]) {
     geoman->GetTopVolume()->Draw("ogl");
   }
 
+  TCanvas* cF = new TCanvas();
+  const bool plotField = true;
+  if (plotField) {
+    ViewField* fieldView = new ViewField();
+    fieldView->SetComponent(fm);
+    fieldView->SetPlane(0., -1., 0., 0., 0., 0.);
+    fieldView->SetArea(-pitch / 1., -pitch / 1., pitch / 1., pitch / 1.);
+    fieldView->SetVoltageRange(-160., 160.);
+    
+    fieldView->SetCanvas(cF);
+    fieldView->PlotContour();
+    
+  }
+  
+  cF->Write();
+  
+  plotDrift = false;
   if (plotDrift) {
     driftView->SetCanvas(cD);
     driftView->Plot(true, true);
@@ -295,7 +320,8 @@ int main(int argc, char * argv[]) {
     cH->cd(4);
     hChrgI->Draw();
   }
-
+  
+  dataoutput->Close();
   app.Run(kTRUE);
 
 }
